@@ -18,7 +18,7 @@ The plugin version lives in **eleven files** that must move together:
 - `skills/check-hmsl/SKILL.md` → `metadata.version` (same)
 - `skills/install-git-hooks/SKILL.md` → `metadata.version` (same)
 
-All eleven are registered in `release-please-config.json` (the manifests as `json` extra-files, the five SKILL.md as `generic`), so Release Please moves them in lockstep — never bump one by hand. Plus a matching Git tag (`v<major>.<minor>.<patch>`) and a GitHub Release. Tag format mirrors what [`ggmcp`](https://github.com/GitGuardian/ggmcp) uses (`tag_format = "v$version"` in its `pyproject.toml`), so the wider GitGuardian release surface stays consistent.
+All eleven are registered in `release-please-config.json` (the manifests as `json` extra-files, the five SKILL.md as `generic`), so Release Please moves them in lockstep — never bump one by hand. Plus a matching Git tag (`v<major>.<minor>.<patch>`), a GitHub Release, and the rolling `stable` tag ([below](#the-rolling-stable-tag)). Tag format mirrors what [`ggmcp`](https://github.com/GitGuardian/ggmcp) uses (`tag_format = "v$version"` in its `pyproject.toml`), so the wider GitGuardian release surface stays consistent.
 
 ## When to bump
 
@@ -73,7 +73,7 @@ The semver bump is driven by Conventional Commit prefixes, following the SemVer 
 
 - Re-validate locally if you want: `claude plugin validate .` and `npm run test:sanity` against the release PR branch.
 - Edit `CHANGELOG.md` in the release PR if the auto-generated wording needs polishing.
-- Merging the release PR triggers the workflow again; this run sees the merged version bump, creates the `vX.Y.Z` git tag, and publishes the GitHub Release with the changelog as release notes.
+- Merging the release PR triggers the workflow again; this run sees the merged version bump, creates the `vX.Y.Z` git tag, publishes the GitHub Release with the changelog as release notes, then force-moves the rolling `stable` tag onto the new release and asserts the remote agrees ([below](#the-rolling-stable-tag)).
 
 **Auth caveat.** The default `GITHUB_TOKEN` is used. GitHub does not run workflows on PRs created by `github-actions[bot]` (safety against workflow loops), so CI does not auto-run on the release PR. To trigger CI on a release PR, either push an empty commit:
 
@@ -82,6 +82,28 @@ git commit --allow-empty -m "chore: trigger CI" && git push
 ```
 
 …or run the relevant workflow manually from the Actions tab. If release cadence grows, swap the workflow to use a GitHub App or PAT (replace `${{ secrets.GITHUB_TOKEN }}` with the app/PAT token).
+
+## The rolling `stable` tag
+
+Alongside the immutable `vX.Y.Z` tags, the release workflow maintains one mutable tag: `stable`, force-moved onto every published release.
+
+It exists because downstream consumers need a fixed git ref to fetch. The install script at [agents.gitguardian.com](https://agents.gitguardian.com) installs this repo at `stable` — it does **not** resolve the newest release through the GitHub API. (GitHub's "Latest" is a flag on the Release object, reachable via `GET /repos/GitGuardian/agent-skills/releases/latest`, but there is no git ref named `latest` to point a clone at, and an API lookup costs the installer a network round-trip plus an unauthenticated rate-limit budget.) Catalogs that list the plugin get the same benefit: write `stable` once instead of hard-coding the current version and editing it by hand on every release. Neovim solves this the same way with its own `stable` tag, as does GitHub with the major-version tags on its own Actions.
+
+**The release job asserts the contract after every publish.** After moving the tag, `.github/workflows/release.yml` re-reads the remote and fails the run unless `refs/tags/stable` resolves to the same commit as the newest `vX.Y.Z` tag. A red `release` run right after merging a release PR means the install script may be serving a stale `stable` — repair by hand (commands below) and re-run the workflow to confirm green.
+
+Two consequences to keep in mind:
+
+- **`stable` is mutable by design.** What sits behind it changes without the consumer touching anything. That is the whole point, and it means anyone pointing at `stable` is trusting whatever we publish next.
+- **Pinning still works.** The `vX.Y.Z` tags are never moved or deleted. `stable` is additive.
+
+We do not publish rolling major tags (`v0`, later `v1`). Pre-1.0 a minor bump can break things, so `v0` would carry a compatibility promise we cannot keep. `stable` promises only "the most recent release", which we can.
+
+To create the tag for the first time, or to repair it after a bad release:
+
+```bash
+git tag -f stable v0.1.7
+git push -f origin refs/tags/stable
+```
 
 ## What does NOT need a version bump
 
