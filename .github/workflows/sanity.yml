@@ -25,3 +25,6 @@ jobs:
 
       - name: Run install-flow sanity tests
         run: npm run test:sanity
+
+      - name: Validate eval definitions
+        run: npx vitest run test/evals-schema.test.ts
